@@ -1,6 +1,6 @@
 import unittest
 import numpy as np
-from Optimal import camera_step, path_test, Speeds, build_db, catalog, score, cv
+from Optimal import steer, vital_bonus, route_sample, camera_step, path_test, Speeds, build_db, catalog, score, cv
 
 
 class MovementTests(unittest.TestCase):
@@ -40,6 +40,38 @@ class MovementTests(unittest.TestCase):
         self.assertTrue(any('right' in x for x in self.simulate(0)['failed']))
         self.assertFalse(self.simulate(1)['failed'])
 
+    def test_detour_and_stop(self):
+        move=np.array([10.,0.])
+        unit=np.array([7.,0.])
+        step,blocked=steer(move,move,[(unit,unit)],4.)
+        self.assertTrue(blocked)
+        self.assertGreater(abs(step[1]),0)
+        self.assertLessEqual(np.linalg.norm(step),10.00001)
+        self.assertGreaterEqual(min(np.linalg.norm(unit-step*t) for t in np.linspace(0,1,101)),4)
+        stopped,_=steer(move*0,move,[(unit,unit)],4.)
+        np.testing.assert_array_equal(stopped,[0,0])
+
+    def test_crossing_unit(self):
+        move=np.array([10.,0.])
+        self.assertTrue(steer(move,move,[(np.array([5.,6.]),np.array([5.,-6.]))],2.)[1])
+
+    def test_minion_filter(self):
+        f=np.zeros((1080,1920,3),np.uint8)
+        f[300:303,780:832]=f[430:433,780:832]=(90,75,190)
+        row=[0]*6+[450,200,76,380,200,66]
+        sample=route_sample(f,row,None)
+        self.assertEqual(sample[1:3],[478,261])
+        self.assertEqual(sample[3:],[-1]*22)
+
+    def test_vital_decay(self):
+        self.assertEqual(vital_bonus(0,0),.2)
+        self.assertAlmostEqual(vital_bonus(.925,3),.25)
+        self.assertEqual(vital_bonus(1.85,2),0)
+        self.data[83:100,13]=1
+        z=self.simulate()
+        self.assertEqual(len(z['procs']),1)
+        self.assertAlmostEqual(z['net'],13.793,places=3)
+
     def test_camera_optical_flow(self):
         rng = np.random.default_rng(1)
         f = rng.integers(0, 255, (1080, 1920, 3), dtype=np.uint8)
@@ -64,4 +96,3 @@ class MovementTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
-

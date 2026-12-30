@@ -438,7 +438,117 @@ def camera_step(prev,f):
     dx,dy=np.median(good,0)*2.5
     return curr,(float(dx),float(dy),len(good)/len(p))
 
-def path_test(data,hits,candidate,model,limit,recovery=1.,windscale=1.):
+def route_sample(frame,row,profile):
+    rank=0
+    if profile and profile[0]=='Fiora':
+        _,x,y,s=profile
+        if abs(s-1)<.05:s=1
+        for j in range(3):
+            a,b=round(x+(248+7.35*j)*s),round(y+8*s)
+            patch=frame[b:b+6,a:a+6].astype(float)
+            blue,green,red=patch.transpose(2,0,1)
+            if ((red>120)&(green>93)&(red>blue+24)).sum()<4:break
+            rank+=1
+    out=[rank]+[-1]*24
+    if row[8]<=0:return out
+    x,y=int(row[6]+330),int(row[7]+237)
+    left,top=max(0,x-310),max(0,y-300)
+    crop=frame[top:y+180,left:x+310]
+    if not crop.size:return out
+    mask=cv.inRange(crop,(35,28,130),(155,135,235))|cv.inRange(crop,(145,88,15),(255,200,115))
+    bars=cv.morphologyEx(mask,cv.MORPH_OPEN,np.ones((1,24),np.uint8))
+    n=1
+    for c in cv.findContours(bars,cv.RETR_EXTERNAL,cv.CHAIN_APPROX_SIMPLE)[0]:
+        a,b,w,h=cv.boundingRect(c)
+        if 26<=w<=57 and 2<=h<=5 and b>0 and b+h<len(crop):
+            if any(row[j+2]>0 and abs(top+b-row[j+1]-100)<22 and
+                   abs(left+a+27-row[j]-340)<75 for j in (6,9)):continue
+            rim=crop[[b-1,b+h],a:a+w]
+            if rim.mean()>90:continue
+            out[n:n+2]=[left+a+27-330,top+b+68-237]
+            n+=2
+            if n>=len(out):break
+    return out
+
+def vital_bonus(age,rank):
+    return (.20+.10*rank)*max(0.,1-age/1.85) if age>=0 else 0.
+
+def steer(move,goal,blocks,radius):
+    """Choose the closest reachable heading, sweeping against moving unit discs."""
+    length=np.linalg.norm(move)
+    if length<1e-7:return move,False
+    heading=goal/max(np.linalg.norm(goal),1e-9)
+    straight=heading*min(length,np.linalg.norm(goal))
+    if not blocks:return straight,False
+    angles=np.radians([0,15,-15,30,-30,45,-45,60,-60,75,-75,90,-90,110,-110])
+    turns=np.array([np.cos(angles),np.sin(angles)]).T
+    options=turns@np.array([heading,[-heading[1],heading[0]]])*length
+    options=np.vstack((straight,options[1:],options*.5,np.zeros(2)))
+    valid=np.ones(len(options),bool)
+    for center,end in blocks:
+        velocity=options-(end-center)
+        t=np.clip((velocity@center)/np.maximum((velocity**2).sum(1),1e-9),0,1)
+        closest=center-t[:,None]*velocity
+        # Allow escape from already overlapping estimates.
+        valid&=(closest**2).sum(1)>=min(radius**2,center@center)-1e-6
+    if valid[0]:return straight,False
+    if not valid.any():return np.zeros(2),True
+    cost=((options-goal)**2).sum(1)
+    return options[np.argmin(np.where(valid,cost,np.inf))],True
+
+def route(data,stride,delta,rel,start,hits,candidate,limit,good,clearance):
+    ts=data[:,0];offset=np.zeros_like(rel);turns=[0,0];procs=[]
+    events={}
+    for l,r,v in intervals(data,13):
+        k=np.searchsorted(ts,r)-1
+        if k<0 or data[k,12]<=0 or data[k,9]<=0:continue
+        axis=np.array([(1,0),(-1,0),(0,1),(0,-1)][v-1])
+        q=np.any((abs(ts-r)<.16)&(data[:,6]>.68))
+        if not (q or any(abs(h-r)<.22 for h in hits)):continue
+        if rel[k]@axis<np.linalg.norm(rel[k])*.707107:continue
+        events[k]=(axis,q or any(abs(h-r)<.22 for h in candidate),r)
+        for h in candidate:
+            if l<=h<r-.22 and h not in hits:
+                events[int(np.argmin(abs(ts-h)))]=(axis,True,r)
+    base=sim=(-100.,0);used=set()
+    radius=limit*clearance/280
+    def units(i):
+        if data.shape[1]<46:return []
+        return [(p-data[i,7:9])*[1.,1.35] for p in data[i,22:46].reshape(-1,2) if p[0]>=0]
+    for i,t in enumerate(ts[:-1]):
+        if i in events:
+            axis,available,r=events[i]
+            rank=data[i,21] if data.shape[1]>21 else 0
+            p=rel[i]+offset[i]
+            if t>=r-.22:base=(t,rank)
+            if available and r not in used and data[i,12]>0 and p@axis>=np.linalg.norm(p)*.707107 and np.linalg.norm(p)<=limit*1.1:
+                sim=(t,rank);used.add(r);procs.append((t,rank))
+        if ts[i+1]<=start:continue
+        move=stride[i]+delta[i]
+        if good[i] and max(data[i:i+2,6])<.68:
+            move=move*(1+vital_bonus(t-sim[0],sim[1]))/(1+vital_bonus(t-base[0],base[1]))
+            blocks=[]
+            if radius and min(data[i:i+2,12])>0:
+                blocks.append((-rel[i]-offset[i],stride[i]-rel[i+1]-offset[i]))
+            count=len(blocks)
+            following=units(i+1)
+            for p in units(i):
+                if not radius or np.linalg.norm(p-offset[i])>radius+60:continue
+                end=min(following,key=lambda a:np.linalg.norm(a+stride[i]-p),default=p-stride[i])+stride[i]
+                if np.linalg.norm(end-p)>25:end=p
+                blocks.append((p-offset[i],end-offset[i]))
+            goal=stride[i]-offset[i]
+            if np.linalg.norm(delta[i])>0:goal=move
+            requested=move
+            move,turn=steer(requested,goal,blocks,radius)
+            if turn:
+                turns[0]+=1
+                if len(blocks)>count and not steer(requested,goal,blocks[:count],radius)[1]:turns[1]+=1
+        offset[i+1]=offset[i]+move-stride[i]
+    return offset,turns,procs
+
+
+def path_test(data,hits,candidate,model,limit,recovery=1.,windscale=1.,clearance=70.):
     """Replay changed stops in terrain coordinates, with the recorded enemy path and dash vectors."""
     if data.shape[1]<21 or len(data)<4:return None
     removed=[h for h in hits if not any(abs(h-k)<.002 for k in candidate)]
@@ -465,8 +575,8 @@ def path_test(data,hits,candidate,model,limit,recovery=1.,windscale=1.):
         good&=np.isfinite(mask)
         if np.any((mask>0)&~good):return None
     if np.any((stop>0)&~good):return None
-    offset=np.vstack(([0.,0.],delta.cumsum(axis=0)))
     rel=(data[:,7:9]-data[:,10:12])*stretch
+    offset,turns,procs=route(data,stride,delta,rel,start,hits,candidate,limit,good,clearance)
     def at(t):
         k=int(np.argmin(abs(ts-t)))
         if data[k,9]<1 or data[k,12]<1:return None
@@ -498,12 +608,13 @@ def path_test(data,hits,candidate,model,limit,recovery=1.,windscale=1.):
         def angle(vec):return float(np.degrees(np.arccos(np.clip(vec@axis/max(1,np.linalg.norm(vec)),-1,1))))
         old,new=angle(rel[k]),angle(p)
         vitals.append((r,DIRECTIONS[v],old,new))
-        if old<=45 and new>45:fail.append(f'{r:.2f}s loses {DIRECTIONS[v]} side')
+        early=any(l<=t<r-.22 for t,_ in procs)
+        if old<=45 and new>45 and not early:fail.append(f'{r:.2f}s loses {DIRECTIONS[v]} side')
         if old>45:uncertain.append(f'{r:.2f}s original side unclear')
         for h in added:
             if l<=h<r-.21 and at(h) is not None and angle(at(h)[1])<=45:
                 uncertain.append(f'{h:.2f}s may trigger vital early')
-    return dict(offset=offset,checks=checks,vitals=vitals,failed=fail,unknown=uncertain,
+    return dict(turns=turns,procs=procs,offset=offset,checks=checks,vitals=vitals,failed=fail,unknown=uncertain,
                 lost=float(np.linalg.norm(lost,axis=1).sum()),net=float(np.linalg.norm(offset[-1])),
                 wind=sum(wind(h,candidate) for h in added)-sum(wind(h,hits) for h in removed))
 
@@ -532,7 +643,12 @@ def walk_review(data,hits,proposal,model,limit):
     for t,side,old,new in full['vitals']:
         lines.append(f'  {t:.2f}s   {side} vital   angle from center {old:.0f} to {new:.0f} degrees (45 degree side estimate)')
     if not full['vitals']:lines.append('  No later visible vital endpoints available for comparison.')
-    lines.append('The mint dot is the full-walking estimate. Amber shows half speed during the freed windup. Fixed enemy path and dash vectors. No collision, pathfinding or opponent response simulation.')
+    lines.append('The mint dot is the full-walking estimate. Amber shows half speed during the freed windup. Fixed enemy path and dash vectors. Local routing around visible units only. No terrain mesh or opponent reactions.')
+    lines.append(f"  Collision changed {full['turns'][0]} steps including {full['turns'][1]} from minion estimates.")
+    lines.append("  Estimated vital speed boosts (linear decay over 1.85s): "+(", ".join(f"{t:.2f}s +{20+10*r:.0f}%" for t,r in full['procs']) or "none"))
+    for radius in (0,55,85):
+        z=path_test(data,hits,proposal,model,limit,clearance=radius)
+        lines.append(f"  Full walking, {radius} unit clearance: {verdict(z)}   "+", ".join(z['failed']+z['unknown']))
     full['half']=trials[1]['offset']
     return full,lines
 
@@ -560,7 +676,7 @@ def analyze(path,a,b,offset=0,hud=None):
                     hud.setdefault('build',[]).append((a+i/fps,level,gear,rune,hob>.72))
         row,old=features(f,old)
         scene,step=camera_step(scene,f)
-        rows.append((a+i/fps,*row,*evidence(f,row,hud['profile'] if hud else ('Unknown',)),*step))
+        rows.append((a+i/fps,*row,*evidence(f,row,hud['profile'] if hud else ('Unknown',)),*step,*route_sample(f,row,hud.get("profile") if hud else None)))
     cap.release()
     return enrich(np.array(rows))
 
@@ -1071,7 +1187,7 @@ class Glass(tk.Button):
 
 class App:
     def __init__(self,w):
-        self.w=w;w.title('Optimal   /   Attack review   /   1.0.0');w.geometry('1240x790');w.minsize(920,630)
+        self.w=w;w.title('Optimal   /   Attack review   /   1.1.0');w.geometry('1240x790');w.minsize(920,630)
         bg='#0a111d';panel='#131f31';ink='#edf6ff';muted='#94abc3';mint='#68f2cc'
         w.configure(bg=bg)
         self.path=self.review=self.job=self.cap=self.timer=None

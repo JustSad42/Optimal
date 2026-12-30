@@ -23,7 +23,9 @@ Optimal tracks terrain features outside the duel to estimate camera movement. It
 - **Conditional** means the outcome depends on the walking assumption. The report also tests standing still and walking at 75% speed.
 - **Unknown** means the clip lacks enough evidence. A match does not prove an input, a proc or a mistake.
 
-The model holds enemy movement and observed dash displacement fixed. It cannot reproduce pathfinding, collision, brush vision, action buffering, changes in the opponent's reactions or the effect of a different vital proc on later movement speed. A vital marker disappearing is not proof it was consumed. Treat possible cancellations and crowd control as review prompts.
+The route test steers toward the recorded path around the tracked opponent and likely minions. It compares several collision distances and adjusts walking speed when inferred Fiora vital hits change. See the movement report for affected steps and estimated boosts.
+
+Enemy movement and dash displacement stay fixed. The test lacks map geometry, hidden units, brush vision, action buffering and opponent reactions. A vital marker disappearing is not proof it was consumed. Treat possible cancellations and crowd control as review prompts.
 
 ## Build on Windows
 
