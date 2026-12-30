@@ -8,9 +8,25 @@ Optimal is a Windows desktop app for reviewing basic attacks in recorded League 
 2. Install [FFmpeg](https://ffmpeg.org/download.html) with both **ffmpeg** and **ffprobe** on PATH. Open a new terminal and check both commands with the -version flag.
 3. Drop a gameplay recording onto Optimal. Start with a short, 16:9 clip at normal playback speed, with an English HUD and a single opponent. The first scan covers up to 120 seconds.
 4. Check the champion, attack speed, hit timestamps and spell detections. Use Fine-tune and Tools to correct them before exporting.
-5. Click Actual or Model to seek. Events & damage shows the visual evidence. Find fights searches a longer recording. Progress saves or loads a history file when requested.
+5. Click Actual or Model to seek. Events & damage shows the visual evidence. VOD / Link searches a longer recording. Progress saves or loads a history file when requested.
 
 The preview is silent. The MP4 export includes the original audio where available. Only open trusted video files. Keep private recordings and reports out of public issues.
+
+## Analyze a VOD
+
+1. Click **VOD / Link**. Paste an HTTPS link to a single public YouTube video, completed Twitch broadcast or Twitch clip. Leave the link blank to use the currently open file.
+2. Click **Analyze all fights**. Optimal imports a silent video, searches the whole recording and runs the analyzer on each candidate. Use **Stop** to cancel. Completed rows remain available until the window closes or a new scan starts.
+3. Select a row for details. Double-click it to open the fight. Check the starting time, champion, attack speed and hits. Use **Save JSON** to export completed rows, including intervals that require manual review. Times are seconds from the beginning of the local recording.
+4. **Open video folder** opens %LOCALAPPDATA%/Optimal/Videos. Imports use up to 1080p and can occupy many gigabytes. Files stay there for reuse until you remove them. Use recordings you have permission to process. Live broadcasts, playlists, private videos and login-required streams are unsupported. Platform availability can change.
+
+The link importer uses yt-dlp and FFmpeg. The Windows build bundles yt-dlp. The source build installs it from requirements.txt. For an unattended scan with a new output filename, use either command below.
+
+    Optimal.exe --vod "https://www.twitch.tv/videos/VIDEO_ID" review.json
+    Optimal.exe --vod "C:\Videos\match.mp4" review.json
+
+**Estimate** means a timing comparison was possible. **Review** means evidence was missing or conflicting. A dash or JSON null for extra attacks means unknown. Check the report for damage cues and assumptions. Comparisons at +0% and +30% item attack speed are hypothetical and never count as measured misses.
+
+The scan is designed for 16:9 gameplay, a visible HUD and normal playback speed. It can miss short trades, remote damage, obscured champions and fights outside the camera. Edits, overlapping bars, the shop and target switches can produce false candidates. Reviewing the list is essential. A numerical estimate is not guaranteed for every fight.
 
 ## Read the movement test
 

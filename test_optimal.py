@@ -1,7 +1,57 @@
 import unittest
+from vod import canonical_link, stamp
+from Optimal import burst_trade, recover_gear, menu_visible, split_events, merge_fights, fight_result, threading
+
 import numpy as np
 from Optimal import opportunities, fiora_slot, e_icon, clock_review, clock_warning, overhead_level, disputed_hits, steer, vital_bonus, route_sample, camera_step, path_test, Speeds, build_db, catalog, score, cv
 
+
+class VodTests(unittest.TestCase):
+    def test_single_video(self):
+        self.assertEqual(canonical_link('https://youtu.be/ABCDEFGHIJK?t=12')[1],'yt-ABCDEFGHIJK')
+        self.assertEqual(canonical_link('https://www.youtube.com/watch?v=ABCDEFGHIJK&list=foo')[0],
+                         'https://www.youtube.com/watch?v=ABCDEFGHIJK')
+        self.assertEqual(canonical_link('https://www.twitch.tv/videos/123?t=1h')[1],'tw-123')
+        self.assertEqual(canonical_link('https://twitch.tv/user/clip/Example-id')[1],'clip-Example-id')
+
+    def test_reject_other_sources(self):
+        for url in ('file:///tmp/test','https://twitch.tv.evil/videos/123','https://www.youtube.com/playlist?list=123',
+                    'https://evil@youtu.be/ABCDEFGHIJK','https://www.twitch.tv/livechannel'):
+            with self.assertRaises(ValueError):canonical_link(url)
+
+    def test_full_duration_and_padding(self):
+        self.assertEqual(merge_fights([1,2,90,3601,3602],3603),[(0,4.5),(3598.5,3603)])
+        self.assertEqual(stamp(3601.5),'01:00:01')
+        self.assertEqual(merge_fights([],100),[])
+
+    def test_split_edit(self):
+        spans=split_events([2,3,5,6],[(3,60),(3.3,60),(4,130),(4.3,130)],10)
+        self.assertEqual(spans,[(0,4),(4,8.5)])
+
+    def test_burst_on_reappearance(self):
+        previous=[(1.,(600,270,55))]
+        self.assertTrue(burst_trade(previous,1.66,(605,270,25),(580,390,80)))
+        self.assertFalse(burst_trade(previous,2.,(605,270,25),(580,390,80)))
+        self.assertFalse(burst_trade(previous,1.66,(390,270,25),(580,390,80)))
+
+    def test_menu(self):
+        frame=np.full((1080,1920,3),(37,30,15),np.uint8)
+        self.assertTrue(menu_visible(frame))
+        self.assertFalse(menu_visible(frame+60))
+
+    def test_covered_item(self):
+        rows=[(i,3,('Sword',),None,False) for i in range(5)]
+        rows.append((5,3,('?',),None,False))
+        self.assertEqual(recover_gear(rows)[5][2],('Sword',))
+        rows.append((6,3,('Axe',),None,False))
+        self.assertEqual(recover_gear(rows)[5][2],('?',))
+
+    def test_unscorable(self):
+        from unittest.mock import patch
+        with patch('Optimal.auto_scan',side_effect=ValueError('no speed')):
+            r=fight_result('clip',0,(1,10),threading.Event())
+            self.assertIsNone(r['extra'])
+            self.assertEqual(r['report'],'no speed')
 
 class MovementTests(unittest.TestCase):
     def setUp(self):

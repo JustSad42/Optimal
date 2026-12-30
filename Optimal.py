@@ -1,3 +1,5 @@
+import tempfile
+from vod import fetch, stamp, video_info, canonical_link
 import numpy as np,cv2 as cv
 from PIL import Image,ImageFont,ImageDraw
 from pathlib import Path
@@ -19,7 +21,7 @@ def identify(f):
         scores.append((best[0],name,*best[1:]))
     scores.sort(reverse=True)
     score,name,x,y,scale=scores[0]
-    if score<.66 or score-scores[1][0]<.055:return 'Unknown',696,1022,1.
+    if y<985 or score<.66 or score-scores[1][0]<.055:return 'Unknown',696,1022,1.
     return name,x,y,scale
 
 def normalize(g):
@@ -129,7 +131,7 @@ from tkinterdnd2 import TkinterDnD,DND_FILES,COPY
 import threading,queue
 import cv2 as cv,numpy as np
 cv.setNumThreads(2)
-def bar(frame,enemy):
+def bar(frame,enemy,strict=False):
     # Find long horizontal HP fills with a dark frame above and below.
     mask=cv.inRange(frame,(12,15,106),(135,113,245)) if enemy else cv.inRange(frame,(10,125,15),(151,255,175))
     mask=cv.morphologyEx(mask,cv.MORPH_CLOSE,np.ones((1,5),np.uint8))
@@ -138,6 +140,13 @@ def bar(frame,enemy):
     for c in cv.findContours(mask,cv.RETR_EXTERNAL,cv.CHAIN_APPROX_SIMPLE)[0]:
         x,y,w,h=cv.boundingRect(c)
         if not (6<=w<=104 and 5<=h<=15 and y>5 and x>22 and x+95<frame.shape[1]):continue
+        if strict:
+            if y<9 or h>13:continue
+            badge=frame[y-4:y+14,x-21:x-3]
+            # Level plaque with dark backing and pale numeral.
+            if (badge.max(2)<102).mean()<.52 or (badge.min(2)>135).sum()<3:continue
+            b,g,r=badge.astype(float).mean((0,1))
+            if (enemy and r<b+8) or (not enemy and b<r+5):continue
         s=frame[y-5:y+15,x:x+95]
         if len(s)!=20:continue
         dark=(s.max(2)<73)
@@ -145,14 +154,14 @@ def bar(frame,enemy):
         if q>max(best,1.18):best=q;pos=(x+46,y+5,w)
     return pos
 
-def features(f,old):
+def features(f,old,strict=False):
     hud=f[30:41,148:248].astype(float)
     b,g,r=hud.transpose(2,0,1)
     hp=((r-g>45)&(r>85)).mean(0).sum() if (g>155).sum()>22 else -1
     q=f[987:1021,796:831].astype(float)
     blue=(q[:,:,0]-q[:,:,2]>38).mean()
     f=f[100:910,340:1580]
-    e=bar(f,True); p=bar(f,False)
+    e=bar(f,True,strict); p=bar(f,False,strict)
     # Locate long full-health green bars even against pale scenery.
     if not p or p[2]<32:
         mask=cv.inRange(f,(10,155,35),(130,255,185))
@@ -295,15 +304,19 @@ def e_icon():
     import base64
     return cv.imdecode(np.frombuffer(base64.b64decode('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'),np.uint8),cv.IMREAD_COLOR)
 
+def fiora_y(frame):
+    icon=cv.resize(e_icon(),(38,38))[5:-5,5:-5]
+    return 979+cv.minMaxLoc(cv.matchTemplate(frame[965:1040,870:960],icon,cv.TM_CCOEFF_NORMED))[3][1]
+
 def fiora_slot(frame):
     """Fit the default or compact HUD from the center and size of Bladework."""
     matches=[]
     for z in (34,35,38,39,42):
         icon=cv.resize(e_icon(),(z,z))[5:-5,5:-5]
         _,score,_,(x,y)=cv.minMaxLoc(cv.matchTemplate(frame[965:1040,870:960],icon,cv.TM_CCOEFF_NORMED))
-        scale=.90 if z<=35 else 1.
         px,py=865+x+z//2,960+y+z//2
-        if abs(px-912)<10 and abs(py-(1012 if scale<1 else 1005))<6:
+        scale=.90 if py>=1010 else 1.
+        if abs(px-912)<10 and abs(py-(1014 if scale<1 else 1005))<6:
             matches.append((score,scale))
     return max(matches,default=(0,1.))
 
@@ -716,7 +729,7 @@ def walk_review(data,hits,proposal,model,limit):
     full['half']=trials[1]['offset']
     return full,lines
 
-def analyze(path,a,b,offset=0,hud=None):
+def analyze(path,a,b,offset=0,hud=None,stop=None):
     cap=cv.VideoCapture(path)
     fps=cap.get(cv.CAP_PROP_FPS)
     a=max(a,offset)
@@ -724,12 +737,14 @@ def analyze(path,a,b,offset=0,hud=None):
     stride=max(1,round(fps/20))
     rows=[];old=None;scene=None
     for i in range(int((b-a)*fps)):
+        if stop and stop.is_set():
+            cap.release();raise InterruptedError
         if not cap.grab():break
         if i%stride:continue
         ok,f=cap.retrieve()
         if not ok:break
         f=cv.resize(f,(1920,1080))
-        row,old=features(f,old)
+        row,old=features(f,old,stop is not None)
         if hud is not None:
             if len(rows)%2==0:
                 hud.setdefault('clock',[]).append((a+i/fps,game_clock(f)))
@@ -742,7 +757,7 @@ def analyze(path,a,b,offset=0,hud=None):
                 hud['slot_scale']=scale
                 hud['icon_streak']=hud.get('icon_streak',0)+1 if score>.80 else 0
                 if hud['icon_streak']>=3:
-                    hud['profile']=('Fiora',720,1028,.90) if scale<1 else ('Fiora',696,1022,1.)
+                    hud['profile']=('Fiora',720,1033 if fiora_y(f)>1014 else 1028,.90) if scale<1 else ('Fiora',696,1022,1.)
                     hud['icon_id']=True
             if hud['profile'][0]=='Fiora' and hud['profile'][3]==.90:
                 q=f[996:1027,809:840].astype(float)
@@ -808,21 +823,47 @@ from PIL import Image,ImageTk
 from io import BytesIO
 from fractions import Fraction
 
-def auto_scan(path,a,b,offset,manual=None,resets=(),override=None,shard=False,details=None):
+def recover_gear(rows):
+    """Fill occluded slots only within the same short, unchanged inventory layout."""
+    from collections import Counter
+    result=list(rows)
+    for i,(t,level,gear,rune,hob) in enumerate(rows):
+        if '?' not in gear:continue
+        restored=list(gear)
+        for k,item in enumerate(gear):
+            if item!='?':continue
+            votes=Counter()
+            for direction in (1,-1):
+                j=i+direction
+                while 0<=j<len(rows) and abs(rows[j][0]-t)<=8:
+                    other=rows[j][2]
+                    if len(other)!=len(gear) or any(a!=b and '?' not in (a,b) for a,b in zip(gear,other)):break
+                    if other[k]!='?':votes[other[k]]+=1
+                    j+=direction
+            if len(votes)==1 and sum(votes.values())>=5:restored[k]=next(iter(votes))
+        result[i]=(t,level,tuple(restored),rune,hob)
+    return result
+
+def auto_scan(path,a,b,offset,manual=None,resets=(),override=None,shard=False,details=None,stop=None,context=None):
     hud={}
-    data=analyze(path,a,b,offset,hud)
+    data=analyze(path,a,b,offset,hud,stop)
     if len(data)<4:raise ValueError('Could not decode enough video frames.')
     warning=clock_warning(hud.get('clock',[]))
     if warning:raise ValueError(warning)
     name=hud['profile'][0]
+    if context is not None:context.update(data=data,name=name)
     fiora=(name=='Fiora') if override is None else override
     rates=manual or stable_rates(hud['samples'])
     source='Manual' if manual else 'HUD'
     if not rates:
         try:rates,notes=build_rates(hud,shard)
-        except ValueError as exc:
-            if name=='Unknown':raise
-            raise ValueError(f'{name} detected. {exc}') from exc
+        except ValueError as original:
+            if stop is None or 'Unknown item' not in str(original):raise
+            restored=recover_gear(hud['build'])
+            if context is not None:context['hud']=dict(hud,build=restored)
+            try:rates,notes=build_rates(dict(hud,build=restored),shard)
+            except ValueError:raise ValueError(f'{name} detected. {original}') from original
+            notes.append('Recovered covered inventory icons using matching nearby frames. Verify items.')
         source='Build estimate'
     else:
         notes=['Speed source: '+source,'Hail of Blades: '+('icon detected' if any(r[4] for r in hud.get('build',[])) else 'no active icon detected')]
@@ -911,28 +952,151 @@ def explain(data,hits,plan,gaps,windows,limit,model,resets,fiora):
     lines.append('CC uses English status labels. Cancellations and vital movement are possible visual matches only. Hidden actions and intent cannot be confirmed.')
     return lines
 
-def find_fights(path,offset,duration):
+def menu_visible(frame):
+    # Broad navy backing behind the item shop, sampled away from chat.
+    roi=frame[196:712:8,470:1350:8]
+    blue,green,red=roi.mean((0,1))
+    return (roi.max(2)<65).mean()>.82 and blue>red+10
+
+def merge_fights(events,duration):
+    spans=[]
+    for t in events:
+        if spans and t-spans[-1][1]<=5 and t-spans[-1][0]<110:
+            spans[-1][1]=t;spans[-1][2]+=1
+        else:spans.append([t,t,1])
+    result=[]
+    for a,b,n in spans:
+        if n<2:continue
+        start=max(0,round(a-2.5,2))
+        end=min(duration,round(b+2.5,2))
+        if result:start=max(start,result[-1][1])
+        if end>start:result.append((start,end))
+    return result
+
+def split_events(events,clocks,duration):
+    cuts=[0.]
+    known=None
+    for i,(t,value) in enumerate(clocks[:-1]):
+        if value is None or clocks[i+1][1]!=value:continue
+        if known and (value<known[1] or value-known[1]>t-known[0]+1.5):
+            cuts.append(t)
+        known=t,value
+    cuts.append(duration)
+    spans=[]
+    for left,right in zip(cuts,cuts[1:]):
+        for a,b in merge_fights([e for e in events if left<=e<right],right):
+            if b-max(a,left)>=1.5:spans.append((round(max(a,left),2),round(b,2)))
+    return spans
+
+def burst_trade(history,t,player,enemy):
+    # An opponent may become visible just after the first damage frame.
+    if not player or not enemy or np.hypot(player[0]-enemy[0],player[1]-enemy[1])>400:return False
+    return any(0<t-u<=.72 and p[2]-player[2]>=18 and
+               np.hypot(p[0]-player[0],p[1]-player[1])<75 for u,p in history)
+
+def find_fights(path,offset,duration,notify=lambda msg:None,stop=None):
     cap=cv.VideoCapture(path);fps=cap.get(cv.CAP_PROP_FPS)
     if not fps:raise ValueError('Cannot decode the selected video.')
-    step=max(1,round(fps/3));spans=[];prior=None
+    step=max(1,round(fps/3));events=[];clocks=[];prior=None;history=[]
     try:
-        for i in range(round(duration*fps)):
-            if not cap.grab():break
-            if i%step:continue
+        i=0
+        while cap.grab():
+            i+=1
+            if (i-1)%step:continue
+            if stop and stop.is_set():raise InterruptedError
             ok,frame=cap.retrieve()
-            if not ok:break
-            roi=cv.resize(frame,(1920,1080))[100:910,340:1580]
-            p=bar(roi,False);e=bar(roi,True)
+            if not ok:continue
+            t=offset+(i-1)/fps
+            if (i-1)%(step*12)==0:notify(f'Scanning   {stamp(t)} / {stamp(duration)}    {min(100,100*t/duration):.1f}%')
+            frame=cv.resize(frame,(1920,1080))
+            clocks.append((t,game_clock(frame)))
+            if menu_visible(frame):
+                history.clear();prior=None
+                continue
+            roi=frame[100:910,340:1580]
+            p=bar(roi,False,True);e=bar(roi,True,True)
+            if not prior and burst_trade(history,t,p,e):events.extend([t,t])
+            if p:history=(history+[(t,p)])[-2:]
             if not p or not e or np.hypot(p[0]-e[0],p[1]-e[1])>610:
-                prior=None;continue
-            t=offset+i/fps
-            if prior and (prior[0]-p[2]>3 or prior[1]-e[2]>3):
-                if spans and t-spans[-1][1]<4 and t-spans[-1][0]<115:
-                    spans[-1][1]=t;spans[-1][2]+=1
-                else:spans.append([t,t,1])
-            prior=(p[2],e[2])
+                if prior and t-prior[0]>.7:prior=None
+                continue
+            if prior and (prior[1]-p[2]>3 or prior[2]-e[2]>3):
+                events.append(t)
+                # A short trade may have just one large drop on a stable player bar.
+                if prior[1]-p[2]>=15 and np.hypot(p[0]-prior[3],p[1]-prior[4])<95:
+                    events.append(prior[0])
+            prior=(t,p[2],e[2],p[0],p[1])
+        if i/fps+offset<duration-max(3,duration*.01):
+            raise ValueError('Decoder stopped before the end. Try a fresh recording.')
     finally:cap.release()
-    return [(max(0,round(l-2,2)),min(duration,round(r+2,2))) for l,r,n in spans if n>=2]
+    return split_events(sorted(events),clocks,duration)
+
+def fight_result(path,offset,span,stop):
+    a,b=span
+    context={}
+    rec=dict(start=a,end=b,status='Review',champion='',hits=None,extra=None,report='')
+    try:
+        notes=[]
+        data,(hits,trace),rates,fiora,name,source=auto_scan(path,a,b,offset,details=notes,stop=stop,context=context)
+        rec.update(champion=name,hits=[round(float(t),3) for t in hits],speed_source=source)
+        rec['report']='\n'.join(notes)+'\n'
+        if len(hits)>1 and max(np.diff(hits))>4:
+            rec['report']+='Extended gap between hits. Check for disengagement or target changes. Split the fight before scoring.'
+            return rec
+        summary=assessment(data,hits,rates,[],fiora)
+        rec['report']+=summary
+        plan=opportunities(data,hits,rates,[],fiora)[0]
+        if not summary.startswith('Uncertain') and not any('Movement: '+v in summary for v in ('fails','uncertain','conditional','insufficient')):
+            rec.update(status='Estimate',extra=max(0,len(plan)-len(hits)))
+    except InterruptedError:raise
+    except Exception as exc:
+        rec['report']+=str(exc) or type(exc).__name__
+        if rec['hits'] is None and 'data' in context:
+            rec['champion']=context['name']
+            data=context['data']
+            _,trace=infer(data,[],[],context['name']=='Fiora')
+            cues=[round(float(t),3) for t,label,flash,drop,n,m in trace if label=='hit' and flash and n>=100]
+            rec['damage_cues']=cues
+            rec['report']+='\nUnclassified damage flashes (seconds): '+(', '.join(map(str,cues)) or 'none')
+            if 'hud' in context:
+                rec['report']+=speed_scenarios(data,context['hud'])
+    return rec
+
+def speed_scenarios(data,hud):
+    # Preserve uncertainty. Neither scenario contributes to scored totals.
+    if hud['profile'][0]!='Fiora':return ''
+    rows=[(t,l,tuple(k for k in g if k!='?'),r,h) for t,l,g,r,h in hud['build']]
+    try:base,_=build_rates(dict(hud,build=rows),False)
+    except ValueError:return ''
+    casts=detect_e(hud.get('e',[]))
+    lines=['Unverified scenarios for hidden item attack speed. These are examples, not bounds.']
+    for bonus in (0,30):
+        rates=Speeds([(t,v+build_db()[0]['Fiora'][1]*bonus/100) for t,v in base],casts)
+        hits,_=infer(data,rates,[])
+        reason='too few hits or interrupted engagement'
+        if len(hits)>=3 and max(np.diff(hits))<=4:
+            try:
+                plan=opportunities(data,hits,rates,[])[0]
+                reason=f'{len(plan)} timing ceiling'
+            except ValueError as exc:reason=str(exc)
+        lines.append(f'+{bonus}% assumed from unread items, {len(hits)} hit candidates, {reason}')
+    return chr(10)+chr(10).join(lines)
+
+def batch(path,notify,emit,stop):
+    offset,duration=video_info(path)
+    spans=find_fights(path,offset,duration,notify,stop)
+    notify(f'Found {len(spans)} candidate fights. Analyzing each interval...')
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        def check(span):
+            if stop.is_set():raise InterruptedError
+            return fight_result(path,offset,span,stop)
+        for i,rec in enumerate(pool.map(check,spans)):
+            if stop.is_set():raise InterruptedError
+            emit(rec)
+            notify(f'Analyzed {i+1} / {len(spans)} fights')
+    return len(spans)
+
 
 def opportunities(data,hits,rates,resets,fiora=True,scale=1.,lock=True,details=False):
     # Compare the same first-to-last hit interval as simple mode.
@@ -1288,7 +1452,7 @@ class Glass(tk.Button):
 
 class App:
     def __init__(self,w):
-        self.w=w;w.title('Optimal   /   Attack review   /   1.2.0');w.geometry('1240x790');w.minsize(920,630)
+        self.w=w;w.title('Optimal   /   Attack review   /   1.3.0');w.geometry('1240x790');w.minsize(920,630)
         bg='#0a111d';panel='#131f31';ink='#edf6ff';muted='#94abc3';mint='#68f2cc'
         w.configure(bg=bg)
         self.path=self.review=self.job=self.cap=self.timer=None
@@ -1331,7 +1495,7 @@ class App:
         self.report=tk.Text(main,height=5,width=36,font=('Consolas',10),wrap='word',padx=14,pady=9,bg='#101a2a',fg='#c1d9ed',insertbackground=mint,bd=0)
         self.report.pack(fill='x')
         actions=frame(main);actions.pack(fill='x',padx=8,pady=4)
-        for title,fn in [('Events & damage',self.inspector),('Find fights',self.fights),('Progress',self.dashboard)]:
+        for title,fn in [('Events & damage',self.inspector),('VOD / Link',self.fights),('Progress',self.dashboard)]:
             Glass(actions,title,fn,145).pack(side='left',padx=4)
         self.say('Drop a clip to analyze it automatically. Edit the speed to override detection.\nSpace plays or pauses. Arrow keys step one frame. Preview is silent.')
         self.busy=ttk.Progressbar(side,mode='indeterminate',length=300);self.busy.pack(fill='x')
@@ -1433,31 +1597,92 @@ class App:
             try:result.config(text=f'{extra*max(0,float(val.get())):.1f} potential damage')
             except ValueError:result.config(text='Enter a number')
         val.bind('<KeyRelease>',damage)
-    def fights(self):
-        if not self.path:return
-        path=self.path;offset=self.offset;duration=self.duration
-        self.pause();box=tk.Toplevel(self.w);box.title('Optimal   /   Find fights');box.geometry('450x350')
-        msg=tk.Label(box,text='Searching the full recording for nearby champion damage…');msg.pack(pady=10)
-        items=tk.Listbox(box,font=('Segoe UI',12));items.pack(fill='both',expand=True)
-        q=queue.Queue()
-        def worker():
-            try:q.put(find_fights(path,offset,duration))
-            except Exception as ex:q.put(ex)
-        def check():
+    def fights(self,link=''):
+        self.pause()
+        box=tk.Toplevel(self.w);box.title('Optimal   /   VOD review');box.geometry('900x640')
+        bg='#101a2a';mint='#68f2cc';box.configure(bg=bg)
+        def label(text):
+            w=tk.Label(box,text=text,font=('Segoe UI',10),fg=mint,bg=bg,anchor='w')
+            w.pack(fill='x',padx=16,pady=6)
+            return w
+        label('Paste a public YouTube video, Twitch VOD or clip. Leave blank to scan the open recording.')
+        entry=tk.Entry(box,font=('Segoe UI',12),bg='#25364e',fg='white',insertbackground='white')
+        entry.pack(fill='x',padx=16,ipady=6);entry.insert(0,link);entry.focus_set()
+        controls=tk.Frame(box,bg=bg);controls.pack(fill='x',padx=12,pady=6)
+        folder=Path(os.environ.get('LOCALAPPDATA',tempfile.gettempdir()))/'Optimal'/'Videos'
+        msg=label('Silent imports are saved in '+str(folder))
+        items=ttk.Treeview(box,columns=('start','end','champ','hits','extra','status'),show='headings',height=10)
+        for k,title in zip(items['columns'],('Start','End','Champion','Hits','Potential extra','Result')):
+            items.heading(k,text=title);items.column(k,width=110,anchor='center')
+        items.pack(fill='both',expand=True,padx=16)
+        label('Select for evidence. Double-click to open this fight for manual review. A dash means insufficient evidence.')
+        detail=tk.Text(box,bg='#091322',fg='#cce4f4',height=10,font=('Consolas',10),wrap='word')
+        detail.pack(fill='both',expand=True,padx=16,pady=(0,12))
+        q=queue.Queue();stop=threading.Event();rows=[];source=['']
+        def selected():
+            return rows[int(items.selection()[0])] if items.selection() else None
+        def show_report(event):
+            row=selected()
+            if row:
+                detail.delete('1.0','end');detail.insert('end',row['report'])
+        def jump(event):
+            row=selected()
+            if not row:return
+            if self.path!=source[0]:self.open(source[0],scan=False)
+            self.pause()
+            self.span.delete(0,'end');self.span.insert(0,f"{row['start']},{row['end']}")
+            for field in (self.reset,self.ecasts,self.speed,self.changes,self.windows):field.delete(0,'end')
+            self.go(row['start']);self.visual(True);self.w.lift()
+        items.bind('<<TreeviewSelect>>',show_report);items.bind('<Double-1>',jump)
+        def save():
+            dest=filedialog.asksaveasfilename(parent=box,defaultextension='.json',initialfile='Optimal-fights.json')
+            if dest:Path(dest).write_text(json.dumps(rows,indent=2),encoding='utf8')
+        def start(event=None):
+            if str(scan['state'])=='disabled':return
+            raw=entry.get().strip();path=self.path
+            if not raw and not path:
+                msg.config(text='Open a recording or enter a link first.');return
+            rows.clear();items.delete(*items.get_children());detail.delete('1.0','end');stop.clear()
+            scan.config(state='disabled');cancel.config(state='normal');entry.config(state='disabled')
+            msg.config(text='Preparing recording...')
+            def worker():
+                def send(s):q.put(('msg',s))
+                try:
+                    source[0]=fetch(raw,folder,send,stop) if raw else path
+                    n=batch(source[0],send,lambda r:q.put(('row',r)),stop)
+                    result=f'Finished   {n} candidate fights'
+                except InterruptedError:result='Stopped. Completed results remain available.'
+                except Exception as exc:result=str(exc)[:130]
+                q.put(('done',result))
+            threading.Thread(target=worker,daemon=True).start()
+        def poll():
             if not box.winfo_exists():return
-            if q.empty():box.after(120,check);return
-            rows=q.get()
-            if isinstance(rows,Exception):msg.config(text=str(rows));return
-            msg.config(text='Double-click to load and scan a candidate fight' if rows else 'No fights found. Select a time interval manually.')
-            for l,r in rows:items.insert('end',f'   {l:.2f} – {r:.2f} s   /   {r-l:.1f} seconds')
-            def select(e):
-                if not items.curselection() or path!=self.path:return
-                l,r=rows[items.curselection()[0]];box.destroy()
-                self.span.delete(0,'end');self.span.insert(0,f'{l},{r}')
-                for field in (self.reset,self.ecasts,self.speed,self.changes,self.windows):field.delete(0,'end')
-                self.go(l);self.visual()
-            items.bind('<Double-1>',select)
-        threading.Thread(target=worker,daemon=True).start();check()
+            while not q.empty():
+                k,v=q.get()
+                if k=='row':
+                    hits=v['hits'];extra=v['extra']
+                    items.insert('','end',iid=str(len(rows)),values=(stamp(v['start']),stamp(v['end']),v['champion'] or '-',
+                        len(hits) if hits is not None else '-',extra if extra is not None else '-',v['status']))
+                    rows.append(v)
+                elif k=='done':
+                    scan.config(state='normal');cancel.config(state='disabled');entry.config(state='normal')
+                    msg.config(text=v+f"   /   {sum(r['extra'] is not None for r in rows)} scored")
+                else:msg.config(text=v)
+            box.after(180,poll)
+        def button(text,fn):
+            w=tk.Button(controls,text=text,command=fn,bg='#24465a',fg='white',relief='flat',padx=12,pady=5)
+            w.pack(side='left',padx=4);return w
+        scan=button('Analyze all fights',start)
+        cancel=button('Stop',stop.set);cancel.config(state='disabled')
+        button('Save JSON',save)
+        def browse():
+            folder.mkdir(exist_ok=True,parents=True);os.startfile(str(folder))
+        button('Open video folder',browse)
+        entry.bind('<Return>',start)
+        box.protocol('WM_DELETE_WINDOW',lambda:(stop.set(),box.destroy()))
+        poll()
+        if link:start()
+
     def dashboard(self):
         top=tk.Toplevel(self.w);top.title('Optimal   /   Progress');top.geometry('800x510');top.configure(bg='#131f31')
         label=tk.Label(top,text='Session history   /   Select a JSON file to save progress between sessions',bg='#131f31',fg='#68f2cc',font=('Segoe UI',11));label.pack(pady=10)
@@ -1503,9 +1728,10 @@ class App:
         paths=self.w.tk.splitlist(event.data)
         if paths:self.w.after_idle(lambda:self.open(paths[0]))
         return COPY
-    def open(self,path=None):
+    def open(self,path=None,scan=True):
         path=path or filedialog.askopenfilename()
         if not path:return
+        if str(path).startswith(('https://','http://')):return self.fights(path)
         self.pause()
         meta=json.loads(run('ffprobe','-v','error','-select_streams','v:0','-show_entries','stream=avg_frame_rate,start_time:format=duration','-of','json',path))
         self.duration=float(meta['format']['duration']); self.fps=float(Fraction(meta['streams'][0]['avg_frame_rate']))
@@ -1520,7 +1746,8 @@ class App:
         self.filename.config(text=os.path.basename(path))
         self.visualbutton.config(state='normal');self.exportbutton.config(state='disabled')
         self.offset=float(meta['streams'][0].get('start_time',0))
-        self.show();self.visual()
+        self.show()
+        if scan:self.visual()
     def queue(self,*args):
         self.pause()
         if self.job:self.w.after_cancel(self.job)
@@ -1630,7 +1857,7 @@ class App:
         base=[(0,float(self.speed.get()))]+[tuple(map(float,p.split('='))) for p in self.changes.get().split(',') if p.strip()]
         if any(not math.isfinite(t) or t<0 or not .01<=v<=20 for t,v in base):raise ValueError('Invalid speed or time.')
         return Speeds(base,self.casts())
-    def visual(self):
+    def visual(self,vod_review=False):
         self.pause()
         a,b=self.interval()
         if b-a>120:raise ValueError('Select up to 120 seconds.')
@@ -1644,7 +1871,7 @@ class App:
         result=queue.Queue();shard=self.shard.get();notes=[]
         def worker():
             try:
-                result.put(auto_scan(path,a,b,offset,manual,resets,fiora,shard,notes))
+                result.put(auto_scan(path,a,b,offset,manual,resets,fiora,shard,notes,stop=threading.Event() if vod_review else None))
             except Exception as err:result.put(err)
         def finish():
             if token is not self.scanid:return
@@ -1758,6 +1985,20 @@ class App:
         self.say(summary+f'\n{sum(a<=t<b for t in h)-m} excluded by windows. Assumes ready at first opportunity.\nIdeal hit times (s)\n'+', '.join(f'{v:.3f}' for v in ideal))
 if __name__=='__main__':
     import sys,csv
+    if len(sys.argv)==4 and sys.argv[1]=='--vod':
+        raw,out=sys.argv[2:]
+        stop=threading.Event()
+        folder=Path(os.environ.get('LOCALAPPDATA',tempfile.gettempdir()))/'Optimal'/'Videos'
+        records=[]
+        with open(out,'x',encoding='utf8') as dest:
+            try:
+                path=fetch(raw,folder,lambda s:None,stop) if raw.startswith('https://') else raw
+                batch(path,lambda s:None,records.append,stop)
+                json.dump(records,dest,indent=2)
+            except Exception as exc:
+                json.dump(dict(error=str(exc),partial=records),dest,indent=2)
+                sys.exit(2)
+        sys.exit()
     if len(sys.argv)==5 and sys.argv[1]=='--overlay':
         path,out,speed=sys.argv[2:]
         meta=json.loads(run('ffprobe','-v','error','-select_streams','v:0','-show_entries','stream=start_time:format=duration','-of','json',path))
