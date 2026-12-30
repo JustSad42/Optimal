@@ -1,0 +1,5 @@
+numpy==2.5.4
+opencv-python-headless==5.1.0.95
+Pillow==13.0.0
+tkinterdnd2==0.7.0
+pyinstaller==6.22.3

@@ -1,0 +1,11 @@
+__pycache__/
+build/
+dist/
+*.spec
+*.pyc
+*.mp4
+*.mkv
+*.mov
+*.avi
+*.exe
+.venv/

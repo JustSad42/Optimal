@@ -1,0 +1,44 @@
+# Optimal
+
+Optimal is a Windows desktop app for reviewing basic attacks in recorded League of Legends fights. It compares hit timing against a possible faster sequence, then checks how stopping to attack would affect Fiora's route to visible vitals. All video analysis runs locally.
+
+## Get started
+
+1. Download **Optimal.exe** from [Releases](https://github.com/JustSad42/Optimal/releases/latest). The Windows x64 build is unsigned.
+2. Install [FFmpeg](https://ffmpeg.org/download.html) with both **ffmpeg** and **ffprobe** on PATH. Open a new terminal and check both commands with the -version flag.
+3. Drop a gameplay recording onto Optimal. Start with a short, 16:9 clip at normal playback speed, with an English HUD and a single opponent. The first scan covers up to 120 seconds.
+4. Check the champion, attack speed, hit timestamps and spell detections. Use Fine-tune and Tools to correct them before exporting.
+5. Click Actual or Model to seek. Events & damage shows the visual evidence. Find fights searches a longer recording. Progress saves or loads a history file when requested.
+
+The preview is silent. The MP4 export includes the original audio where available. Only open trusted video files. Keep private recordings and reports out of public issues.
+
+## Read the movement test
+
+A timing ceiling shows how many hits fit under the observed range, cooldown and status constraints. It is an estimate. A candidate is a different schedule that may require stopping to attack while the player was moving.
+
+Optimal tracks terrain features outside the duel to estimate camera movement. It removes the walking displacement during new windups and tests how much walking replaces the removed attacks. It checks target range at attack start and compares the direction to visible vital markers near their disappearance. It uses a 45-degree half-sector and approximates the ground projection from HUD positions.
+
+- **Mint dot** shows the projected position when Fiora walks at the surrounding speed during a freed windup.
+- **Amber dot** shows half of that walking speed. The original gameplay stays visible.
+- **Conditional** means the outcome depends on the walking assumption. The report also tests standing still and walking at 75% speed.
+- **Unknown** means the clip lacks enough evidence. A match does not prove an input, a proc or a mistake.
+
+The model holds enemy movement and observed dash displacement fixed. It cannot reproduce pathfinding, collision, brush vision, action buffering, changes in the opponent's reactions or the effect of a different vital proc on later movement speed. A vital marker disappearing is not proof it was consumed. Treat possible cancellations and crowd control as review prompts.
+
+## Build on Windows
+
+Use Python 3.12 x64 with Tcl/Tk. From PowerShell in a virtual environment run the following.
+
+    python -m pip install -r requirements.txt
+    python -m unittest -v test_optimal
+    ./build.ps1
+
+The build script runs tests and produces dist/Optimal.exe. To run the source directly use python Optimal.py. Both .npz catalogs must stay next to the script. For a text report from a short clip, use a new output filename.
+
+    Optimal.exe --auto fight.mp4 review.txt
+
+See [Analysis notes](ANALYSIS.md) for reference data and detection limits. The app targets recorded video only. It has no live game integration.
+
+## Attribution
+
+Optimal is an independent fan project. It is not endorsed by Riot Games and does not reflect the views or opinions of Riot Games or anyone officially involved in producing or managing League of Legends. League of Legends and Riot Games are trademarks or registered trademarks of Riot Games, Inc. Game data and visual references are from Riot Games. The source and executable include offline recognition data derived from Data Dragon 16.24.1 and attack speed ratios from Meraki Analytics.
