@@ -44,3 +44,9 @@ See [Analysis notes](ANALYSIS.md) for reference data and detection limits. The a
 ## Attribution
 
 Optimal is an independent fan project. It is not endorsed by Riot Games and does not reflect the views or opinions of Riot Games or anyone officially involved in producing or managing League of Legends. League of Legends and Riot Games are trademarks or registered trademarks of Riot Games, Inc. Game data and visual references are from Riot Games. The source and executable include offline recognition data derived from Data Dragon 16.24.1 and attack speed ratios from Meraki Analytics.
+
+## Reviewing edited recordings
+
+When the top-right game clock is legible, Optimal checks for jumps and pauses. If it flags a discontinuity, select one of the suggested continuous time ranges and analyze again. Some clock transitions may be missed or misread. Always check that the video plays at normal speed.
+
+The analyzer can recognize Fiora from repeated E icon matches on default and compact HUDs. It can also use the level beside the player health bar if playback controls obscure the portrait. Review conflicting damage cues before treating a timing gap as a missed attack. The --auto command writes a diagnostic report and exits with code 2 if it cannot score the selected footage.

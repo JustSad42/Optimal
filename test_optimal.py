@@ -1,6 +1,6 @@
 import unittest
 import numpy as np
-from Optimal import steer, vital_bonus, route_sample, camera_step, path_test, Speeds, build_db, catalog, score, cv
+from Optimal import opportunities, fiora_slot, e_icon, clock_review, clock_warning, overhead_level, disputed_hits, steer, vital_bonus, route_sample, camera_step, path_test, Speeds, build_db, catalog, score, cv
 
 
 class MovementTests(unittest.TestCase):
@@ -71,6 +71,39 @@ class MovementTests(unittest.TestCase):
         z=self.simulate()
         self.assertEqual(len(z['procs']),1)
         self.assertAlmostEqual(z['net'],13.793,places=3)
+
+    def test_clock_consensus(self):
+        readings=[(i/10,59+i//10) for i in range(60)]
+        readings[14]=(1.4,300)
+        self.assertEqual(clock_warning(readings),'')
+        self.assertEqual(clock_warning([(1,None),(2,None)]),'')
+        jumps,spans=clock_review(readings+[(6+i/10,30+i//10) for i in range(30)])
+        self.assertEqual(jumps,[6.])
+        self.assertEqual(len(spans),2)
+
+    def test_seek_and_pause(self):
+        self.assertTrue(clock_warning([(i/10,100) for i in range(40)]))
+        self.assertTrue(clock_warning([(i/10,100+i//2) for i in range(40)]))
+
+    def test_conflicting_damage(self):
+        trace=[(t,label,True,7,170,6) for t,label in [(1.2,'close'),(2,'close'),(2.5,'Q?')]]
+        self.assertEqual(disputed_hits([1,3],trace),[2])
+        self.assertEqual(disputed_hits([1,2,3],trace),[])
+
+    def test_overhead_level(self):
+        self.assertIsNone(overhead_level(np.zeros((1080,1920,3),np.uint8),[0]*9))
+
+    def test_impossible_efficiency(self):
+        with self.assertRaisesRegex(ValueError,'Efficiency withheld'):
+            opportunities(self.data,[1.,1.3,1.7],self.model,[])
+
+    def test_compact_hud(self):
+        frame=np.zeros((1080,1920,3),np.uint8)
+        self.assertLess(fiora_slot(frame)[0],.8)
+        frame[995:1030,897:932]=cv.resize(e_icon(),(35,35))
+        confidence,scale=fiora_slot(frame)
+        self.assertGreater(confidence,.8)
+        self.assertEqual(scale,.90)
 
     def test_camera_optical_flow(self):
         rng = np.random.default_rng(1)

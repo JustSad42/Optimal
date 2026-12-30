@@ -29,3 +29,11 @@ Each walk step aims for the next recorded position using at most the camera-corr
 The default combined clearance is 70 estimated game units scaled against attack reach. The report repeats full walking at 55 and 85 units and with collision disabled. These are sensitivity checks. A step count measures course adjustments, not distinct collisions. The model uses the tracked enemy and up to twelve nearby red or blue narrow bars per frame. Nearest positions estimate minion movement. Occlusion, camera errors, low health, zoom and bar offsets can hide units or introduce false obstacles. This is local steering without a global map or knowledge of walls.
 
 A disappearing directional marker near an attack or Q with a matching side suggests a vital hit. The candidate can trigger it earlier or lose it. The model reads R pips when available and defaults to rank zero. It approximates [Fiora's passive](https://wiki.leagueoflegends.com/en-us/Fiora) with a 20/30/40/50% boost decaying linearly over 1.85 seconds. Only the most recent inferred proc applies. Recorded movement already reflects speed effects, so each step uses the ratio of simulated to recorded multipliers. Identical proc histories leave the budget unchanged. The estimate omits speed caps, other changing buffs and newly spawned marks that were never visible.
+
+## Evidence checks in v1.2
+
+The clock reader samples four digit shapes near the standard top-right game clock. Two readings support a clock value. Backward motion, excess drift and large forward skips invalidate a combined automatic score. Missing clock evidence permits analysis, so the absence of a warning cannot establish continuity. Suggested spans are review aids.
+
+A failed portrait match can fall back to three consistent E slot readings above 0.80 correlation. This supports two approximate HUD layouts. The overhead level detector uses the green player bar as an anchor. A masked item still requires manual speed if the HUD speed is unavailable.
+
+When the timing ceiling exceeds the observed count, the report checks for rejected damage flashes more than 350 ms from accepted attacks that have supporting digit or health evidence. These may be abilities, minion damage, incorrect attack speed or real autos. They are flagged for review without automatically adding hits.

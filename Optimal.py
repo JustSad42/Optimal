@@ -36,6 +36,58 @@ def digits():
                     im=Image.new('L',(36,36));ImageDraw.Draw(im).text((2,0),str(i),255,face)
                     bank.append(normalize(cv.threshold(np.array(im),cut,255,cv.THRESH_BINARY)[1]))
     return np.array(bank)
+def game_clock(frame):
+    """Read the top-right MM:SS digits on a normalized 1080p frame."""
+    gray=cv.cvtColor(frame[5:25,1857:1903],cv.COLOR_BGR2GRAY)
+    bw=cv.threshold(gray,132,255,cv.THRESH_BINARY)[1]
+    boxes=sorted(cv.boundingRect(c) for c in cv.findContours(bw,cv.RETR_EXTERNAL,cv.CHAIN_APPROX_SIMPLE)[0] if cv.boundingRect(c)[3]>=8)
+    if len(boxes)!=4:return None
+    result=[]
+    for x,y,w,h in boxes:
+        if not 8<=h<=13 or not 2<=w<=10:return None
+        err=((digits()-normalize(bw[y:y+h,x:x+w]))**2).mean(1)
+        if err.min()>.18:return None
+        result.append(int(err.argmin()%10))
+    a,b,c,d=result
+    return 600*a+60*b+c*10+d if c<6 else None
+
+def clock_review(samples):
+    runs=[]
+    for t,value in samples:
+        if value is None:continue
+        if runs and value==runs[-1][2] and t-runs[-1][1]<.4:
+            runs[-1][1]=t;runs[-1][3]+=1
+        else:runs.append([t,t,value,1])
+    stable=[r for r in runs if r[3]>=2]
+    if len(stable)==1 and stable[0][1]-stable[0][0]>=2.5:return [stable[0][0]],[]
+    if len(stable)<2:return [],[]
+    spans=[];jumps=[]
+    first=prev=stable[0]
+    for row in stable[1:]:
+        elapsed=row[0]-prev[1]
+        change=row[2]-prev[2]
+        if change<0 or change>elapsed+1.25 or row[2]-first[2]>row[0]-first[0]+1.45 or row[1]-first[0]>row[2]-first[2]+1.8:
+            jumps.append(row[0])
+            if prev[1]-first[0]>=1.5:spans.append((first[0],prev[1]))
+            first=row
+        prev=row
+    if prev[1]-first[0]>=1.5:spans.append((first[0],prev[1]))
+    return jumps,spans
+
+def clock_warning(samples):
+    jumps,spans=clock_review(samples)
+    if not jumps:return ''
+    options=', '.join(f'{a:.2f}-{b:.2f}s' for a,b in sorted(spans,key=lambda p:p[0]-p[1])[:4])
+    return (f'Game clock discontinuity near {jumps[0]:.2f}s. Possible seek, edit or playback speed change. '
+            'Missed attacks withheld. Select one continuous fight.'+(' Check '+options if options else ''))
+
+def overhead_level(frame,row):
+    if row[8]<1:return None
+    x,y=int(row[6]+280),int(row[7]+101)
+    level=hud_digits(frame[y-8:y+8,x-8:x+8])
+    return level if level is not None and 1<=level<=18 else None
+
+
 def read_decimal(crop):
     if crop.size==0:return None
     # Only consider baseline-aligned D.DD groups, ignoring the adjacent stat icon.
@@ -242,6 +294,18 @@ def build_rates(hud,shard):
 def e_icon():
     import base64
     return cv.imdecode(np.frombuffer(base64.b64decode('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'),np.uint8),cv.IMREAD_COLOR)
+
+def fiora_slot(frame):
+    """Fit the default or compact HUD from the center and size of Bladework."""
+    matches=[]
+    for z in (34,35,38,39,42):
+        icon=cv.resize(e_icon(),(z,z))[5:-5,5:-5]
+        _,score,_,(x,y)=cv.minMaxLoc(cv.matchTemplate(frame[965:1040,870:960],icon,cv.TM_CCOEFF_NORMED))
+        scale=.90 if z<=35 else 1.
+        px,py=865+x+z//2,960+y+z//2
+        if abs(px-912)<10 and abs(py-(1012 if scale<1 else 1005))<6:
+            matches.append((score,scale))
+    return max(matches,default=(0,1.))
 
 def e_sample(frame,profile):
     _,x,y,s=profile
@@ -665,16 +729,33 @@ def analyze(path,a,b,offset=0,hud=None):
         ok,f=cap.retrieve()
         if not ok:break
         f=cv.resize(f,(1920,1080))
+        row,old=features(f,old)
         if hud is not None:
+            if len(rows)%2==0:
+                hud.setdefault('clock',[]).append((a+i/fps,game_clock(f)))
             if not hud.get('profile') or (hud['profile'][0]=='Unknown' and len(rows) in (10,40,80)):
                 hud['profile']=identify(f)
+            if hud['profile'][0]=='Unknown' and len(rows)%2==0:
+                # The default E icon remains visible under many player control bars.
+                score,scale=fiora_slot(f)
+                if hud.get('slot_scale')!=scale:hud['icon_streak']=0
+                hud['slot_scale']=scale
+                hud['icon_streak']=hud.get('icon_streak',0)+1 if score>.80 else 0
+                if hud['icon_streak']>=3:
+                    hud['profile']=('Fiora',720,1028,.90) if scale<1 else ('Fiora',696,1022,1.)
+                    hud['icon_id']=True
+            if hud['profile'][0]=='Fiora' and hud['profile'][3]==.90:
+                q=f[996:1027,809:840].astype(float)
+                row=(*row[:5],(q[:,:,0]-q[:,:,2]>38).mean(),*row[6:])
             if hud['profile'][0]=='Fiora':hud.setdefault('e',[]).append((a+i/fps,*e_sample(f,hud['profile'])))
             if len(rows)%2==0:
                 hud.setdefault('samples',[]).append((a+i/fps,read_speed(f,hud['profile'])))
                 if hud['profile'][0]!='Unknown':
                     level,gear,rune,hob,_,_=hud_build(f,hud['profile'])
+                    if level is None:
+                        level=overhead_level(f,row)
+                        if level:hud['bar_level']=True
                     hud.setdefault('build',[]).append((a+i/fps,level,gear,rune,hob>.72))
-        row,old=features(f,old)
         scene,step=camera_step(scene,f)
         rows.append((a+i/fps,*row,*evidence(f,row,hud['profile'] if hud else ('Unknown',)),*step,*route_sample(f,row,hud.get("profile") if hud else None)))
     cap.release()
@@ -731,12 +812,17 @@ def auto_scan(path,a,b,offset,manual=None,resets=(),override=None,shard=False,de
     hud={}
     data=analyze(path,a,b,offset,hud)
     if len(data)<4:raise ValueError('Could not decode enough video frames.')
+    warning=clock_warning(hud.get('clock',[]))
+    if warning:raise ValueError(warning)
     name=hud['profile'][0]
     fiora=(name=='Fiora') if override is None else override
     rates=manual or stable_rates(hud['samples'])
     source='Manual' if manual else 'HUD'
     if not rates:
-        rates,notes=build_rates(hud,shard)
+        try:rates,notes=build_rates(hud,shard)
+        except ValueError as exc:
+            if name=='Unknown':raise
+            raise ValueError(f'{name} detected. {exc}') from exc
         source='Build estimate'
     else:
         notes=['Speed source: '+source,'Hail of Blades: '+('icon detected' if any(r[4] for r in hud.get('build',[])) else 'no active icon detected')]
@@ -746,6 +832,8 @@ def auto_scan(path,a,b,offset,manual=None,resets=(),override=None,shard=False,de
     if name in RESET_SLOTS:
         resets=sorted(set(list(resets)+rates.auto_resets))
         notes.append(name+' '+RESET_SLOTS[name]+' reset candidates: '+str(rates.auto_resets))
+    if hud.get('icon_id'):notes.append('Fiora identified from the E icon. Check champion and HUD scale.')
+    if hud.get('bar_level'):notes.append('Used overhead level readings where the HUD level was hidden.')
     if details is not None:details.extend(notes)
     return data,infer(data,rates,resets,fiora),rates,fiora,name,source
 
@@ -906,15 +994,28 @@ def opportunities(data,hits,rates,resets,fiora=True,scale=1.,lock=True,details=F
     for i,(h,k) in enumerate(zip(hits,hits[1:])):
         hist=hits[:i+1];u=next_hit(hist)
         gaps.append((h,k,ready(h),u if u is not None and u<k else k,bool(u is not None and model.due(hist+[u],resets)<=k+.001)))
+    if len(plan)<len(hits):
+        raise ValueError(f'{len(hits)} hits exceed the modeled ceiling of {len(plan)}. Check speed, resets and hit labels. Efficiency withheld.')
     margin=model.due(plan,resets)-hits[-1]
     result=plan,gaps,windows,limit,margin,dt
     return result+((visible,close,casting,wind,ready),) if details else result
+
+def disputed_hits(hits,trace):
+    """Find independent damage cues rejected by the assumed attack cadence."""
+    if len(hits)<2:return []
+    return [t for t,label,flash,drop,n,m in trace
+            if label=='close' and hits[0]<t<hits[-1] and flash and (drop>=4 or n>=150)
+            and min(abs(t-h) for h in hits)>.35]
 
 def assessment(data,hits,rates,resets,fiora):
     plan,gaps,windows,limit,margin,dt=opportunities(data,hits,rates,resets,fiora)
     n=len(plan);m=len(hits)
     lines=[f'Timing ceiling  |  {m} observed / {n} estimated  |  {max(0,n-m)} potential extra  |  {100*m/n:.0f}%',
            f'{sum(g[-1] for g in gaps)} gaps fit another attack without moving adjacent hits.']
+    if n>m:
+        conflicts=disputed_hits(hits,infer(data,rates,resets,fiora)[1])
+        if conflicts:
+            lines.insert(0,'Uncertain count. Review conflicting damage at '+', '.join(f'{t:.2f}s' for t in conflicts)+'. Check attack speed, resets and ability damage before counting a miss.')
     if fiora and isinstance(rates,Speeds):lines[1:1]=rates.describe(hits)
     if 0<margin<=dt:lines.append(f'Borderline: another cooldown ends {margin*1000:.0f} ms late (sample interval {dt*1000:.0f} ms).')
     lines+=explain(data,hits,plan,gaps,windows,limit,rates if isinstance(rates,Speeds) else Speeds(rates),sorted(set(list(resets)+getattr(rates,'auto_resets',[]))),fiora)
@@ -1187,7 +1288,7 @@ class Glass(tk.Button):
 
 class App:
     def __init__(self,w):
-        self.w=w;w.title('Optimal   /   Attack review   /   1.1.0');w.geometry('1240x790');w.minsize(920,630)
+        self.w=w;w.title('Optimal   /   Attack review   /   1.2.0');w.geometry('1240x790');w.minsize(920,630)
         bg='#0a111d';panel='#131f31';ink='#edf6ff';muted='#94abc3';mint='#68f2cc'
         w.configure(bg=bg)
         self.path=self.review=self.job=self.cap=self.timer=None
@@ -1553,6 +1654,7 @@ class App:
             if self.path!=path or (a,b)!=self.interval():return
             res=result.get()
             if isinstance(res,Exception):
+                self.review=None;self.tracking=None;self.exportbutton.config(state='disabled')
                 self.hudlabel.config(text='Check video and speed');self.say(str(res));return
             data,(hits,trace),rates,fiora,name,source=res
             self.champ=name;self.source=source;self.notes=notes
@@ -1570,8 +1672,9 @@ class App:
             self.tracking=(a,b,data)
             self.put(hits)
             self.review=None
+            review_error=''
             try:self.make_review()
-            except ValueError:pass
+            except ValueError as exc:review_error=str(exc)
             self.exportbutton.config(state='normal' if self.review else 'disabled')
             self.pause();self.pos.set(hits[0] if hits else a);self.show()
             lines=['Visual estimates • double-click a hit to review']
@@ -1581,6 +1684,7 @@ class App:
             lines.append('Seconds  Decision   Bar flash   HUD loss   Digit pixels   Motion')
             for t,status,flash,drop,n,m in trace:
                 lines.append(f'{t:7.3f}  {status:8}   {int(flash):5}      {max(0,drop):5.1f}     {n:6}         {m:.1f}')
+            if review_error:lines.insert(0,review_error)
             if not hits:lines.append('No confident matches. Check HUD layout or mark hits manually.')
             self.say(chr(10).join(lines+notes+(rates.describe(hits) if fiora else [])))
             if self.advanced.get() and self.review:
@@ -1681,10 +1785,20 @@ if __name__=='__main__':
         path,out=sys.argv[2:]
         info=json.loads(run('ffprobe','-v','error','-select_streams','v:0','-show_entries','stream=start_time:format=duration','-of','json',path))
         end=min(120,float(info['format']['duration']));offset=float(info['streams'][0].get('start_time',0))
-        notes=[];data,(hits,_),rates,fiora,name,source=auto_scan(path,0,end,offset,details=notes)
+        notes=[]
         with open(out,'x',encoding='utf-8') as dest:
-            print(name,source,rates,file=dest);print(*notes,sep=chr(10),file=dest)
-            print(assessment(data,hits,rates,[],fiora),file=dest)
+            try:
+                data,(hits,trace),rates,fiora,name,source=auto_scan(path,0,end,offset,details=notes)
+                print(name,source,rates,file=dest);print(*notes,sep=chr(10),file=dest)
+                print('Candidate hits:',', '.join(f'{t:.3f}' for t in hits),file=dest)
+                for t,label,flash,drop,n,motion in trace:
+                    if label!='hit':
+                        reason='possible Q' if label=='Q?' else 'timing conflict'
+                        print(f'Check {t:.3f}s ({reason})   flash {int(flash)}   HUD loss {max(0,drop):.1f}',file=dest)
+                print(assessment(data,hits,rates,[],fiora),file=dest)
+            except ValueError as exc:
+                print('Review required.',exc,file=dest)
+                sys.exit(2)
         sys.exit()
     root=TkinterDnD.Tk()
     root.report_callback_exception=lambda typ,e,tb:messagebox.showerror('Optimal',str(e))
